@@ -164,6 +164,7 @@ static void rawmode(void);
 static void cookmode(void);
 static void sigkeys(int on);
 static void reclaim_tty(void);
+static void waitchild(pid_t pid, int *st);
 static void query_dims(void);
 static int readkey(void);
 static int waitkey(int ms);
@@ -318,6 +319,20 @@ reclaim_tty(void)
 	old = signal(SIGTTOU, SIG_IGN);
 	tcsetpgrp(STDIN_FILENO, getpgrp());
 	signal(SIGTTOU, old);
+}
+
+/*
+ * Wait for a child to finish. The window-size handler is installed
+ * without SA_RESTART, so a resize while a child owns the terminal
+ * interrupts waitpid(); returning then would let sfx draw and read
+ * keys while the child is still running.
+ */
+static void
+waitchild(pid_t pid, int *st)
+{
+	*st = 0;
+	while (waitpid(pid, st, 0) < 0 && errno == EINTR)
+		;
 }
 
 static void
@@ -1318,7 +1333,7 @@ open_fg(const char *cmd, const char *path)
 		execvp(cmd, args);
 		_exit(127);
 	}
-	waitpid(pid, &st, 0);
+	waitchild(pid, &st);
 	signal(SIGINT, handle_exit);
 	reclaim_tty();
 	rawmode();
@@ -1395,7 +1410,7 @@ spawn_shell(void)
 		execvp(SHELL, args);
 		_exit(127);
 	}
-	waitpid(pid, &st, 0);
+	waitchild(pid, &st);
 	signal(SIGINT, handle_exit);
 	reclaim_tty();
 	rawmode();
@@ -1430,7 +1445,7 @@ run_argv_silent(char **argv)
 		execvp(argv[0], argv);
 		_exit(127);
 	}
-	waitpid(pid, &st, 0);
+	waitchild(pid, &st);
 	return (WIFEXITED(st) && WEXITSTATUS(st) == 0) ? 0 : -1;
 }
 
@@ -1499,7 +1514,7 @@ run_tty(const char *cmd)
 		execvp(SHELL, args);
 		_exit(127);
 	}
-	waitpid(pid, &st, 0);
+	waitchild(pid, &st);
 	signal(SIGINT, handle_exit);
 	reclaim_tty();
 	rawmode();
@@ -1582,7 +1597,7 @@ run_capture(const char *cmd)
 	if (len >= sizeof(g.out) - 1)
 		g.outtrunc = 1; /* the rest of the output is dropped */
 	close(pfd[0]);
-	waitpid(pid, &st, 0);
+	waitchild(pid, &st);
 	signal(SIGINT, handle_exit);
 	reclaim_tty(); /* before sigkeys(): tcsetattr() from a background
 			* process group is what stops us */
@@ -1793,7 +1808,7 @@ yank_path(void)
 	close(pipefd[0]);
 	write(pipefd[1], path, n);
 	close(pipefd[1]);
-	waitpid(pid, &st, 0);
+	waitchild(pid, &st);
 
 	if (WIFEXITED(st) && WEXITSTATUS(st) == 0) {
 		snprintf(g.msg, sizeof(g.msg), "yanked: %s", path);
