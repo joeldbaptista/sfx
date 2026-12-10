@@ -9,10 +9,8 @@
  *   X11      xclip -selection clipboard
  *   Wayland  wl-copy
  */
-#define CLIPBOARD "pbcopy"
-
+#define CLIPBOARD "xclip -selection clipboard"
 #define SHOWHIDDEN 1 /* 1 = list dot files at start; H toggles it */
-
 #define REFRESHMS 500 /* ms between checks for outside changes; 0 = off */
 
 /*
