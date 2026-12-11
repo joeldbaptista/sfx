@@ -181,7 +181,8 @@ static int stamp_of(const char *path, Stamp *s);
 static int stamp_eq(const Stamp *a, const Stamp *b);
 static int dir_stale(void);
 static int load_dir(const char *path);
-static void reload_dir(void);
+static int climb_to_live(void);
+static int reload_dir(void);
 static void autorefresh(void);
 static void nav_to(const char *path);
 static void cursor_at(int row, int col);
@@ -737,10 +738,62 @@ load_dir(const char *path)
 }
 
 /*
- * Reload the current directory, restoring the cursor to the same filename.
- * Falls back to the last entry if the name no longer exists.
+ * Walk the current directory up to the nearest ancestor that still
+ * exists and settle there. This is the recovery for a current directory
+ * that has been removed while sfx was not looking at it, which is what
+ * happens when a shell spawned from sfx removes it. The status line is
+ * set either way. Returns 0 once a surviving ancestor has been entered,
+ * -1 if there is none.
  */
-static void
+static int
+climb_to_live(void)
+{
+	char path[PATH_MAX];
+	char *slash;
+	int ok = 0;
+
+	strncpy(path, g.cwd, PATH_MAX - 1);
+	path[PATH_MAX - 1] = '\0';
+
+	/* the loop stops at "/", which has no parent to climb to */
+	while ((slash = strrchr(path, '/')) != NULL && path[1] != '\0') {
+		if (slash == path)
+			path[1] = '\0'; /* the parent of /foo is / */
+		else
+			*slash = '\0';
+		if (chdir(path) == 0 && load_dir(path) == 0) {
+			ok = 1;
+			break;
+		}
+	}
+
+	if (!ok) {
+		snprintf(g.msg, sizeof(g.msg),
+			 "directory gone and no parent left");
+		g.have_msg = 1;
+		return -1;
+	}
+
+	strncpy(g.cwd, path, PATH_MAX - 1);
+	g.cwd[PATH_MAX - 1] = '\0';
+	g.sel = 0;
+	g.top = 0;
+	g.visual = 0;
+	g.search_dim = 0;
+	clear_out();	   /* the output belongs to the directory we left */
+	g.ppath[0] = '\0'; /* invalidate preview cache */
+	snprintf(g.msg, sizeof(g.msg), "directory gone, moved to %s", g.cwd);
+	g.have_msg = 1;
+	return 0;
+}
+
+/*
+ * Reload the current directory, restoring the cursor to the same filename.
+ * Falls back to the last entry if the name no longer exists. Returns 0
+ * normally, and -1 when the current directory itself has gone, in which
+ * case the nearest surviving ancestor is loaded instead and g.msg says so.
+ */
+static int
 reload_dir(void)
 {
 	char name[NAME_MAX + 1];
@@ -753,18 +806,22 @@ reload_dir(void)
 		name[0] = '\0';
 	}
 
-	load_dir(g.cwd);
+	if (load_dir(g.cwd) < 0) {
+		climb_to_live();
+		return -1;
+	}
 
 	if (name[0]) {
 		for (i = 0; i < g.nent; i++) {
 			if (strcmp(g.ents[i].name, name) == 0) {
 				g.sel = i;
-				return;
+				return 0;
 			}
 		}
 	}
 	if (g.sel >= g.nent)
 		g.sel = g.nent > 0 ? g.nent - 1 : 0;
+	return 0;
 }
 
 /*
@@ -1415,8 +1472,8 @@ spawn_shell(void)
 	reclaim_tty();
 	rawmode();
 	query_dims();
-	reload_dir();
-	g.have_msg = 0;
+	if (reload_dir() == 0)
+		g.have_msg = 0;
 }
 
 /*
@@ -1519,8 +1576,8 @@ run_tty(const char *cmd)
 	reclaim_tty();
 	rawmode();
 	query_dims();
-	reload_dir();
-	g.have_msg = 0;
+	if (reload_dir() == 0)
+		g.have_msg = 0;
 }
 
 /*
@@ -1606,7 +1663,8 @@ run_capture(const char *cmd)
 	g.out[len] = '\0';
 	g.outst = WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st);
 	split_out();
-	reload_dir();
+	if (reload_dir() < 0)
+		return; /* the lost directory is the news, not the command */
 	g.have_msg = 0;
 
 	/* no output to show: report the command on the status line instead */
@@ -2244,11 +2302,9 @@ tab_load(int idx)
 	g.ppath[0] = '\0';
 	g.have_msg = 0;
 
-	if (chdir(g.cwd) < 0) {
-		snprintf(g.msg, sizeof(g.msg), "chdir: %s", strerror(errno));
-		g.have_msg = 1;
-	}
-	load_dir(g.cwd);
+	/* the directory of a tab can be removed while another tab is up */
+	if (chdir(g.cwd) < 0 || load_dir(g.cwd) < 0)
+		climb_to_live();
 	if (g.sel >= g.nent)
 		g.sel = g.nent > 0 ? g.nent - 1 : 0;
 }
