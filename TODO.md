@@ -1,0 +1,2 @@
+- [] delete should not be rm; write to a tmp dir and keep track what was deleted.
+- [] implement recover file; that is, undo delete
