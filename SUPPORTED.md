@@ -147,7 +147,7 @@ This list is exhaustive.
 | `Ctrl-L` | re-read the terminal size and redraw |
 | `R` | force a full refresh (re-query size and redraw) |
 | `H` | show or hide the hidden files |
-| `q`, `Q`, `Ctrl-C` | quit |
+| `:q`, `Ctrl-C` | quit |
 
 The canvas scrolls automatically to keep the selection visible. At the
 filesystem root, `h` keeps you at `/`. When you move up out of a

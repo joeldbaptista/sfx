@@ -84,7 +84,7 @@ open, the tab indicator `[current/total]` is prepended.
 | `Ctrl-L`                   | redraw the screen               |
 | `R`                        | force a full refresh            |
 | `H`                        | show or hide the hidden files   |
-| `q` / `Q` / `Ctrl-C`       | quit                            |
+| `:q` / `Ctrl-C`            | quit                            |
 
 Entries are listed with `.` first, `..` second, then everything else
 in alphabetical order. When navigating up with `h`, the cursor lands on
