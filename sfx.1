@@ -175,7 +175,15 @@ rename the selected entry; the prompt is pre-filled with the current name
 delete the selected entry, or the whole visual selection, after
 confirmation
 .It Ic y
-copy the absolute path of the selected entry to the clipboard
+copy the absolute path of the selected entry to the clipboard, and
+remember the entry for
+.Ic p
+.It Ic m
+remember the selected entry for
+.Ic p ,
+which then moves it
+.It Ic p
+copy or move the remembered entry into the current directory
 .El
 .Pp
 Renaming is a single
@@ -188,10 +196,24 @@ The entries
 .Pa \&.
 and
 .Pa ..
-can be neither renamed nor deleted.
+can be neither renamed, deleted, moved nor pasted.
 The yanked path is written to the standard input of the
 .Dv CLIPBOARD
 command, which avoids all shell quoting problems.
+.Pp
+Pasting runs
+.Ic cp -RPp ,
+so directories are copied recursively and symbolic links stay links.
+After
+.Ic m
+it runs
+.Xr mv 1
+instead, which also works across filesystems.
+The entry is remembered across directories and tabs, and a completed move
+forgets it.
+If the name is already taken, a prompt asks for a new one, so nothing is
+overwritten.
+A directory cannot be pasted into itself.
 .Ss Visual selection
 .Bl -tag -width "Ctrl-F, Page Down" -compact
 .It Ic V
@@ -202,6 +224,14 @@ cancel the visual selection
 extend the selected range
 .It Ic d
 delete every entry in the range, after confirmation
+.It Ic y
+remember every entry in the range, so that
+.Ic p
+copies them
+.It Ic m
+remember every entry in the range, so that
+.Ic p
+moves them
 .El
 .Pp
 .Pa \&.
@@ -209,14 +239,18 @@ and
 .Pa ..
 are trimmed from both ends of the range before the count is computed, so
 they are never deleted.
+They are also never copied or moved.
+When one entry cannot be pasted,
+.Ic p
+continues with the next one, but a cancelled prompt stops it.
 The selection is dropped on directory change and on tab switch.
 .Ss Marks, bookmarks and tabs
 .Bl -tag -width "Ctrl-F, Page Down" -compact
-.It Ic ma Ns \(en Ns Ic mz
+.It Ic Ma Ns \(en Ns Ic Mz
 record the current entry index under that letter
 .It Ic 'a Ns \(en Ns Ic 'z
 move the cursor back to that index
-.It Ic mA Ns \(en Ns Ic mZ
+.It Ic MA Ns \(en Ns Ic MZ
 store the current directory as a persistent bookmark
 .It Ic 'A Ns \(en Ns Ic 'Z
 navigate to that bookmark

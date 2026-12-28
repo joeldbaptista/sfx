@@ -255,13 +255,52 @@ status bar shows `delete failed: <errno message>`.
 When a visual selection is active, `d` deletes the whole selection instead;
 see section 9.
 
-### Yank path — `y`
+### Yank — `y`
 
 Press `y` to copy the absolute path of the selected entry to the
 clipboard. The path is written to the standard input of the `CLIPBOARD`
 command, which avoids all shell quoting problems. On success the status
 bar shows `yanked: <path>`; otherwise it shows
-`yank failed — check CLIPBOARD in config.h`.
+`clipboard failed — check CLIPBOARD in config.h`.
+
+`y` also remembers the entry for `p`, even when the clipboard command
+fails. The entries `.` and `..` cannot be pasted, so `y` on one of them
+sends the path to the clipboard and clears the remembered entry. When a
+visual selection is active, `y` takes the whole selection; see section 9.
+
+### Select for move — `m`
+
+Press `m` to select the entry under the cursor for a move. The status bar
+shows `to move: <path>`. Nothing changes on disk until you press `p`. The
+clipboard is not changed. The entries `.` and `..` cannot be moved. When a
+visual selection is active, `m` takes the whole selection; see section 9.
+
+### Paste — `p`
+
+Press `p` to put the remembered file or directory into the current
+directory. `p` copies an entry chosen with `y`, and moves an entry chosen
+with `m`. The latest `y` or `m` applies, and it is remembered across
+directories and tabs until `sfx` exits. A copy can be pasted more than
+once. A completed move forgets the entry, but a failed move keeps it. A
+copy is made when you press `p`, so it has the content the entry has at
+that time. The system clipboard is not read.
+
+The copy runs `cp -RPp`, so directories are copied recursively, symbolic
+links stay links, and modes and times are kept. The move runs `mv`, so it
+also works across filesystems. `sfx` does not respond to keys until the
+command ends.
+
+`p` never overwrites an entry. If the name is taken, the status bar shows
+a `paste as: ` prompt pre-filled with that name, and it asks again until
+the name is free. `Esc` or an empty name cancels. A name that contains `/`
+is refused.
+
+A directory cannot be pasted into itself or into a directory below it. On
+success the cursor moves to the pasted entry and the status bar shows
+`pasted: <name>`, or `moved: <name>` after a move. If the command fails,
+the status bar shows
+`paste failed, copy may be incomplete: <name>`, and any partial copy is
+left in place.
 
 ---
 
@@ -273,6 +312,8 @@ bar shows `yanked: <path>`; otherwise it shows
 | `Esc` | cancel visual selection |
 | `j`, `k` | extend the selected range |
 | `d` | delete every entry in the range, after confirmation |
+| `y` | remember every entry in the range, so that `p` copies them |
+| `m` | remember every entry in the range, so that `p` moves them |
 
 `V` sets the anchor at the current entry. The range covers every entry
 between the anchor and the cursor, inclusive, and the whole range is shown
@@ -285,6 +326,18 @@ separate `rm -rf`. If any removal fails, the status bar reports
 `N deletion(s) failed`. The selection is dropped afterwards, whatever the
 outcome.
 
+Pressing `y` or `m` remembers the range and drops the selection. `.` and
+`..` are left out. `y` also sends the absolute paths to the clipboard, one
+per line. Go to the destination and press `p` to paste every entry.
+
+`p` pastes the entries one at a time, and each taken name gets its own
+`paste as: ` prompt. If an entry fails, `p` continues with the next one,
+and the status bar reports `<last error> — pasted N of M, K failed`. If
+you cancel a prompt, `p` stops, and the entries already pasted stay in
+place. The status bar then shows `pasted N of M, cancelled`. After a move,
+these messages say `moved`, and only the entries that did not move stay
+remembered, so another `p` retries them.
+
 Visual selection is also dropped whenever you change directory or switch
 tab.
 
@@ -292,17 +345,17 @@ tab.
 
 ## 10. Marks, bookmarks, tabs and the split panel
 
-### Marks — `ma`–`mz` and `'a`–`'z`
+### Marks — `Ma`–`Mz` and `'a`–`'z`
 
-`m` followed by a lower-case letter records the current entry index under
+`M` followed by a lower-case letter records the current entry index under
 that letter. `'` followed by the same letter moves the cursor back to that
 index. Marks store an index, not a name, so they are only meaningful
 within one directory listing. Marks belong to a tab and are lost when
 `sfx` exits.
 
-### Bookmarks — `mA`–`mZ` and `'A`–`'Z`
+### Bookmarks — `MA`–`MZ` and `'A`–`'Z`
 
-`m` followed by an upper-case letter stores the current directory as a
+`M` followed by an upper-case letter stores the current directory as a
 bookmark under that letter, and writes the bookmark file to disk
 immediately. The status bar confirms with `bookmark 'X' -> <path>`.
 
