@@ -157,6 +157,9 @@ struct state {
 	int outtrunc;	      /* output did not fit in out or outl */
 	char outcmd[64];      /* command that produced out */
 	int outst;	      /* exit status of that command */
+	char yankdir[PATH_MAX]; /* directory that holds yanks */
+	int nyank;	      /* entries that `p` pastes; 0 = none */
+	int yankmv;	      /* `p` moves yanks instead of copying them */
 };
 
 /* prototypes */
@@ -209,7 +212,11 @@ static void run_capture(const char *cmd);
 static void rename_entry(void);
 static void delete_entry(void);
 static void delete_visual(void);
-static void yank_path(void);
+static void yank_set(int mv);
+static void yank_copy(void);
+static void yank_move(void);
+static int paste_one(int idx, char *name);
+static void paste_entries(void);
 static void draw_prompt(const char *prompt, const char *buf);
 static int comp_cmp(const void *a, const void *b);
 static void comp_reset(void);
@@ -241,6 +248,7 @@ static Tab tabs[MAXTABS];
 static int ntabs;
 static int curtab;
 static char bookmarks[26][PATH_MAX];
+static char yanks[MAXENT][NAME_MAX + 1]; /* names inside g.yankdir */
 
 static void
 handle_sigwinch(int sig)
@@ -1823,21 +1831,54 @@ delete_visual(void)
 }
 
 /*
- * Pipe the full path of the selected entry to CLIPBOARD.
- * The path is passed via stdin to avoid shell quoting issues.
+ * Remember the selected entries for paste_entries(): the visual
+ * selection when one is active, otherwise the entry under the cursor.
+ * The entries . and .. are left out. mv tells a move from a copy.
  */
 static void
-yank_path(void)
+yank_set(int mv)
+{
+	const char *name;
+	int lo, hi, i;
+
+	lo = hi = g.sel;
+	if (g.visual) {
+		lo = g.vanchor < g.sel ? g.vanchor : g.sel;
+		hi = g.vanchor > g.sel ? g.vanchor : g.sel;
+	}
+	snprintf(g.yankdir, sizeof(g.yankdir), "%s", g.cwd);
+	g.yankmv = mv;
+	g.nyank = 0;
+	for (i = lo; i <= hi && i < g.nent; i++) {
+		name = g.ents[i].name;
+		if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0)
+			continue;
+		snprintf(yanks[g.nyank++], sizeof(yanks[0]), "%s", name);
+	}
+}
+
+/*
+ * Remember the selected entries for a copy, and pipe their full paths
+ * to CLIPBOARD, one per line. When only . or .. is selected, the path
+ * under the cursor still goes to the clipboard.
+ * The paths are passed via stdin to avoid shell quoting issues.
+ */
+static void
+yank_copy(void)
 {
 	char path[PATH_MAX];
 	char *args[4];
+	FILE *f;
 	pid_t pid;
-	int pipefd[2], st, n;
+	int pipefd[2], st, i;
 
 	if (g.nent == 0)
 		return;
-	snprintf(path, sizeof(path), "%s/%s", g.cwd, g.ents[g.sel].name);
-	n = (int)strlen(path);
+
+	/* stored first, so that paste works without a clipboard command */
+	yank_set(0);
+	snprintf(path, sizeof(path), "%s/%s", g.cwd,
+		 g.nyank > 0 ? yanks[0] : g.ents[g.sel].name);
 
 	if (pipe(pipefd) < 0) {
 		snprintf(g.msg, sizeof(g.msg), "pipe: %s", strerror(errno));
@@ -1864,17 +1905,207 @@ yank_path(void)
 		_exit(127);
 	}
 	close(pipefd[0]);
-	write(pipefd[1], path, n);
-	close(pipefd[1]);
+	f = fdopen(pipefd[1], "w");
+	if (f) {
+		fputs(path, f);
+		for (i = 1; i < g.nyank; i++)
+			fprintf(f, "\n%s/%s", g.yankdir, yanks[i]);
+		fclose(f);
+	} else {
+		close(pipefd[1]);
+	}
 	waitchild(pid, &st);
 
-	if (WIFEXITED(st) && WEXITSTATUS(st) == 0) {
-		snprintf(g.msg, sizeof(g.msg), "yanked: %s", path);
-	} else {
+	if (!WIFEXITED(st) || WEXITSTATUS(st) != 0)
 		snprintf(g.msg, sizeof(g.msg),
-			 "yank failed — check CLIPBOARD in config.h");
-	}
+			 "clipboard failed — check CLIPBOARD in config.h");
+	else if (g.nyank > 1)
+		snprintf(g.msg, sizeof(g.msg), "yanked: %d entries", g.nyank);
+	else
+		snprintf(g.msg, sizeof(g.msg), "yanked: %s", path);
 	g.have_msg = 1;
+}
+
+/*
+ * Remember the selected entries, so that paste_entries() moves them.
+ * Nothing changes on disk until then.
+ */
+static void
+yank_move(void)
+{
+	if (g.nent == 0)
+		return;
+	yank_set(1);
+	if (g.nyank == 0)
+		snprintf(g.msg, sizeof(g.msg), "cannot move '%s'",
+			 g.ents[g.sel].name);
+	else if (g.nyank == 1)
+		snprintf(g.msg, sizeof(g.msg), "to move: %s/%s", g.yankdir,
+			 yanks[0]);
+	else
+		snprintf(g.msg, sizeof(g.msg), "to move: %d entries", g.nyank);
+	g.have_msg = 1;
+}
+
+/*
+ * Copy or move yanks[idx] into the current directory. The prompt appears
+ * only when the name is taken, and it repeats until the name is free, so
+ * that nothing is overwritten. The name used is left in name, which
+ * holds NAME_MAX + 1 bytes. Returns 0 on success, 1 when the prompt is
+ * cancelled, and -1 on failure, with the reason in g.msg.
+ */
+static int
+paste_one(int idx, char *name)
+{
+	char buf[NAME_MAX + 1];
+	char src[PATH_MAX], dst[PATH_MAX], real[PATH_MAX];
+	char *argv[5];
+	struct stat st;
+	size_t len;
+	int n, r;
+
+	r = snprintf(src, sizeof(src), "%s/%s", g.yankdir, yanks[idx]);
+	if (r < 0 || (size_t)r >= sizeof(src)) {
+		snprintf(g.msg, sizeof(g.msg), "paste: path too long");
+		return -1;
+	}
+	if (lstat(src, &st) < 0) {
+		snprintf(g.msg, sizeof(g.msg), "paste: %s: %s",
+			 strerror(errno), yanks[idx]);
+		return -1;
+	}
+
+	/* checked here because cp may leave a partial copy behind */
+	if (S_ISDIR(st.st_mode)) {
+		if (!realpath(src, real)) {
+			snprintf(g.msg, sizeof(g.msg), "paste: %s",
+				 strerror(errno));
+			return -1;
+		}
+		len = strlen(real);
+		if (strncmp(g.cwd, real, len) == 0 &&
+		    (g.cwd[len] == '/' || g.cwd[len] == '\0')) {
+			snprintf(g.msg, sizeof(g.msg),
+				 "paste: a directory cannot go into itself");
+			return -1;
+		}
+	}
+
+	snprintf(name, NAME_MAX + 1, "%s", yanks[idx]);
+	for (;;) {
+		r = snprintf(dst, sizeof(dst), "%s/%s", g.cwd, name);
+		if (r < 0 || (size_t)r >= sizeof(dst)) {
+			snprintf(g.msg, sizeof(g.msg), "paste: path too long");
+			return -1;
+		}
+		if (lstat(dst, &st) < 0)
+			break;
+		read_str("paste as: ", buf, sizeof(buf), name, NULL);
+		if (buf[0] == '\0')
+			return 1;
+		if (strchr(buf, '/')) {
+			snprintf(g.msg, sizeof(g.msg),
+				 "paste: a name cannot contain '/'");
+			return -1;
+		}
+		snprintf(name, NAME_MAX + 1, "%s", buf);
+	}
+	if (errno != ENOENT) {
+		snprintf(g.msg, sizeof(g.msg), "paste: %s", strerror(errno));
+		return -1;
+	}
+
+	snprintf(g.msg, sizeof(g.msg), "%s %s",
+		 g.yankmv ? "moving" : "copying", name);
+	g.have_msg = 1;
+	draw_status();
+	fflush(stdout);
+
+	n = 0;
+	if (g.yankmv) {
+		argv[n++] = "mv"; /* also works across filesystems */
+	} else {
+		argv[n++] = "cp";
+		argv[n++] = "-RPp"; /* keep symlinks, modes and times */
+	}
+	argv[n++] = src;
+	argv[n++] = dst;
+	argv[n] = NULL;
+	if (run_argv_silent(argv) < 0) {
+		snprintf(g.msg, sizeof(g.msg),
+			 "paste failed, copy may be incomplete: %s", name);
+		return -1;
+	}
+	return 0;
+}
+
+/*
+ * Paste every remembered entry into the current directory. A failure
+ * does not stop the others, but a cancelled prompt does. Entries that
+ * have moved are forgotten, since their old paths are gone; the rest
+ * stay remembered, so that another paste can retry them.
+ */
+static void
+paste_entries(void)
+{
+	char name[NAME_MAX + 1], last[NAME_MAX + 1];
+	char err[MSGBUFSZ];
+	const char *verb;
+	int i, r, total, keep, done, failed;
+
+	total = g.nyank;
+	if (total == 0) {
+		snprintf(g.msg, sizeof(g.msg), "nothing to paste");
+		g.have_msg = 1;
+		return;
+	}
+	verb = g.yankmv ? "moved" : "pasted";
+	last[0] = err[0] = '\0';
+	keep = done = failed = r = 0;
+	for (i = 0; i < total; i++) {
+		if (r != 1)
+			r = paste_one(i, name);
+		if (r == 0) {
+			done++;
+			snprintf(last, sizeof(last), "%s", name);
+			if (g.yankmv)
+				continue;
+		} else if (r < 0) {
+			failed++;
+			snprintf(err, sizeof(err), "%s", g.msg);
+		}
+		if (keep != i)
+			memcpy(yanks[keep], yanks[i], sizeof(yanks[0]));
+		keep++;
+	}
+	g.nyank = keep;
+
+	g.ppath[0] = '\0';
+	if (reload_dir() < 0)
+		return; /* the lost directory is the news, not the paste */
+	for (i = 0; last[0] && i < g.nent; i++) {
+		if (strcmp(g.ents[i].name, last) == 0) {
+			g.sel = i;
+			break;
+		}
+	}
+
+	g.have_msg = 1;
+	if (failed > 0 && total == 1)
+		snprintf(g.msg, sizeof(g.msg), "%s", err);
+	else if (failed > 0)
+		/* counts last: a long status line loses its start */
+		snprintf(g.msg, sizeof(g.msg), "%s — %s %d of %d, %d failed",
+			 err, verb, done, total, failed);
+	else if (total == 1 && done == 1)
+		snprintf(g.msg, sizeof(g.msg), "%s: %s", verb, last);
+	else if (total == 1)
+		g.have_msg = 0; /* cancelled */
+	else if (done < total)
+		snprintf(g.msg, sizeof(g.msg), "%s %d of %d, cancelled", verb,
+			 done, total);
+	else
+		snprintf(g.msg, sizeof(g.msg), "%s: %d entries", verb, done);
 }
 
 /* Repaint the prompt line with the current input buffer. */
@@ -2723,12 +2954,19 @@ main(int argc, char *argv[])
 			draw();
 			break;
 
-		case 'm': {
+		case 'm':
+			yank_move();
+			g.visual = 0;
+			draw();
+			break;
+
+		case 'M': {
 			int mk = readkey();
 			if (mk >= 'a' && mk <= 'z')
 				g.marks[mk - 'a'] = g.sel;
 			else if (mk >= 'A' && mk <= 'Z')
 				bookmark_set(mk - 'A');
+			draw();
 		} break;
 
 		case '\'': {
@@ -2761,7 +2999,14 @@ main(int argc, char *argv[])
 			break;
 
 		case 'y':
-			yank_path();
+			yank_copy();
+			g.visual = 0;
+			draw();
+			break;
+
+		case 'p':
+			g.visual = 0; /* a reload moves its endpoints */
+			paste_entries();
 			draw();
 			break;
 

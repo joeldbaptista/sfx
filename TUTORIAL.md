@@ -194,8 +194,15 @@ current position; moving with `j`/`k` extends the highlighted range.
 | `V`   | start / stop visual selection       |
 | `Esc` | cancel visual selection             |
 | `d`   | delete all selected entries (`[y/N]` confirm) |
+| `y`   | remember all selected entries, to copy with `p` |
+| `m`   | remember all selected entries, to move with `p` |
 
-`.` and `..` are never deleted, even when the range covers them.
+`.` and `..` are never deleted, copied, or moved, even when the range
+covers them.
+
+To copy or move several entries, select them, press `y` or `m`, go to the
+destination, and press `p`. If you cancel a `paste as: ` prompt, the
+remaining entries are not pasted.
 
 ---
 
@@ -206,7 +213,7 @@ to Vim's marks.
 
 | Key    | Action                                  |
 |--------|-----------------------------------------|
-| `ma`–`mz` | set mark `a`–`z` at the current entry |
+| `Ma`–`Mz` | set mark `a`–`z` at the current entry |
 | `'a`–`'z` | jump to mark `a`–`z`                  |
 
 A mark stores a position in the list, not a file name, so it is only
@@ -222,10 +229,10 @@ directory, and they survive across runs.
 
 | Key       | Action                                      |
 |-----------|---------------------------------------------|
-| `mA`–`mZ` | bookmark the current directory under `A`–`Z` |
+| `MA`–`MZ` | bookmark the current directory under `A`–`Z` |
 | `'A`–`'Z` | jump to bookmark `A`–`Z`                     |
 
-The bookmark file is written immediately on every `m<UPPERCASE>` press.
+The bookmark file is written immediately on every `M<UPPERCASE>` press.
 It lives at `$XDG_DATA_HOME/sfx/bookmarks`, or at
 `~/.local/share/sfx/bookmarks` when `XDG_DATA_HOME` is unset. Its format
 is one line per bookmark: a letter, a space, then the path.
@@ -252,12 +259,23 @@ disk, so changes made elsewhere show up.
 
 ---
 
-## Yank path — `y`
+## Copy and move — `y`, `m`, `p`
 
 Press `y` to copy the full path of the selected entry to the clipboard.
 The path is sent via stdin to the command defined as `CLIPBOARD` in
 `config.h` (default: `xclip -selection clipboard`). A confirmation
 message appears in the status bar.
+
+`y` also remembers the entry itself. Move to another directory or tab and
+press `p` to copy the file or directory there. Directories are copied with
+everything inside them.
+
+To move an entry instead, press `m` on it, go to the destination, and
+press `p`. The entry stays where it is until you press `p`.
+
+If the name is already taken, a `paste as: ` prompt asks for a new one, so
+nothing is overwritten. `Esc` cancels. To duplicate an entry, press `y`
+and then `p` in the same directory, and type the new name.
 
 ---
 
