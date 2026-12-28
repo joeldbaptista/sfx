@@ -2544,6 +2544,16 @@ main(int argc, char *argv[])
 
 		c = readkey();
 
+		/*
+		 * The terminal is gone. SIGHUP reaches only the
+		 * foreground group, so sfx does not get it when the
+		 * terminal closes while a :sh shell is running.
+		 */
+		if (c < 0) {
+			cleanup();
+			return 1;
+		}
+
 		/* consume the second key of a g-prefixed sequence */
 		if (g.pending_g) {
 			g.pending_g = 0;
