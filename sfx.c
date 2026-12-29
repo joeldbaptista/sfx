@@ -845,6 +845,32 @@ autorefresh(void)
 	draw();
 }
 
+/*
+ * Resolve path into buf, which holds PATH_MAX bytes. POSIX lets
+ * realpath() keep exactly two leading slashes, and musl does so, but
+ * here they always mean the root, so one of them is dropped. Returns
+ * buf, or NULL with errno set.
+ */
+static char *
+resolve(const char *path, char *buf)
+{
+	if (!realpath(path, buf))
+		return NULL;
+	if (buf[0] == '/' && buf[1] == '/')
+		memmove(buf, buf + 1, strlen(buf));
+	return buf;
+}
+
+/*
+ * The text to put before "/name" to name an entry of dir. It is empty
+ * for the root, so that the result is "/name" instead of "//name".
+ */
+static const char *
+stem(const char *dir)
+{
+	return strcmp(dir, "/") == 0 ? "" : dir;
+}
+
 static void
 nav_to(const char *path)
 {
@@ -857,7 +883,7 @@ nav_to(const char *path)
 	strncpy(prev, g.cwd, PATH_MAX - 1);
 	prev[PATH_MAX - 1] = '\0';
 
-	r = realpath(path, resolved);
+	r = resolve(path, resolved);
 	if (!r) {
 		snprintf(g.msg, sizeof(g.msg), "%s: %s", path, strerror(errno));
 		g.have_msg = 1;
@@ -1426,7 +1452,7 @@ open_entry(void)
 	e = &g.ents[g.sel];
 	mode = e->st.st_mode;
 
-	snprintf(path, sizeof(path), "%s/%s", g.cwd, e->name);
+	snprintf(path, sizeof(path), "%s/%s", stem(g.cwd), e->name);
 
 	/* follow symlinks to determine target type */
 	if (S_ISLNK(mode) && stat(path, &follow) == 0)
@@ -1877,7 +1903,7 @@ yank_copy(void)
 
 	/* stored first, so that paste works without a clipboard command */
 	yank_set(0);
-	snprintf(path, sizeof(path), "%s/%s", g.cwd,
+	snprintf(path, sizeof(path), "%s/%s", stem(g.cwd),
 		 g.nyank > 0 ? yanks[0] : g.ents[g.sel].name);
 
 	if (pipe(pipefd) < 0) {
@@ -1909,7 +1935,7 @@ yank_copy(void)
 	if (f) {
 		fputs(path, f);
 		for (i = 1; i < g.nyank; i++)
-			fprintf(f, "\n%s/%s", g.yankdir, yanks[i]);
+			fprintf(f, "\n%s/%s", stem(g.yankdir), yanks[i]);
 		fclose(f);
 	} else {
 		close(pipefd[1]);
@@ -1940,8 +1966,8 @@ yank_move(void)
 		snprintf(g.msg, sizeof(g.msg), "cannot move '%s'",
 			 g.ents[g.sel].name);
 	else if (g.nyank == 1)
-		snprintf(g.msg, sizeof(g.msg), "to move: %s/%s", g.yankdir,
-			 yanks[0]);
+		snprintf(g.msg, sizeof(g.msg), "to move: %s/%s",
+			 stem(g.yankdir), yanks[0]);
 	else
 		snprintf(g.msg, sizeof(g.msg), "to move: %d entries", g.nyank);
 	g.have_msg = 1;
@@ -1977,7 +2003,7 @@ paste_one(int idx, char *name)
 
 	/* checked here because cp may leave a partial copy behind */
 	if (S_ISDIR(st.st_mode)) {
-		if (!realpath(src, real)) {
+		if (!resolve(src, real)) {
 			snprintf(g.msg, sizeof(g.msg), "paste: %s",
 				 strerror(errno));
 			return -1;
@@ -2554,7 +2580,7 @@ tab_new(const char *path)
 		g.have_msg = 1;
 		return;
 	}
-	r = realpath(path, resolved);
+	r = resolve(path, resolved);
 	if (!r) {
 		snprintf(g.msg, sizeof(g.msg), "%s: %s", path, strerror(errno));
 		g.have_msg = 1;
